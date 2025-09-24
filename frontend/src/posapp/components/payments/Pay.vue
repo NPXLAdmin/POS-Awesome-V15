@@ -847,7 +847,7 @@ export default {
 			this.selected_mpesa_payments = [];
 			this.set_payment_methods();
 		},
-		submit() {
+		async submit() {
 			if (this.isSubmitting) return;
 			this.isSubmitting = true;
 			const customer = this.customer_name;
@@ -920,27 +920,80 @@ export default {
 				return;
 			}
 
-			frappe.call({
+			try {
+				const r = await frappe.call({
 				method: "posawesome.posawesome.api.payment_entry.process_pos_payment",
 				args: { payload },
 				freeze: true,
-				freeze_message: __("Processing Payment"),
-				callback: function (r) {
-					vm.isSubmitting = false;
-					if (r.message) {
-						frappe.utils.play_sound("submit");
-						vm.clear_all(false);
-						vm.customer_name = customer;
-						vm.get_outstanding_invoices();
-						vm.get_unallocated_payments();
-						vm.set_mpesa_search_params();
-						vm.get_draft_mpesa_payments_register();
+				freeze_message: __("Processing Payment")
+				});
+
+				let payment_entry_name = await frappe.call({
+					method: "helcim_payments.api.get_payment_entry_for_invoice",
+					args: {
+						invoice_name: vm.selected_invoices[0].voucher_no
 					}
-				},
-				error: function () {
-					vm.isSubmitting = false;
-				},
-			});
+				});
+				let transactionStatus = "PENDING";
+				for (let i = 0; i < 30; i++) {
+					try {
+						const status_res = await frappe.call({
+							method: 'helcim_payments.helcim_payments.doctype.smart_terminal.smart_terminal.check_transaction_status',
+							args: {
+								invoice_name: vm.selected_invoices[0].voucher_no,
+								pe_name: payment_entry_name.message,
+								attempt: i + 1,
+								max_attempts: 30
+							}
+						});
+						transactionStatus = status_res.message || "PENDING";
+						if (["APPROVED", "DECLINED", "TIMEOUT", "ERROR"].includes(transactionStatus)) {
+							break;
+						}
+					} catch (e) {
+						transactionStatus = "ERROR";
+					}
+					await new Promise((resolve) => setTimeout(resolve, 2000));
+				}
+
+				if (transactionStatus !== "APPROVED") {
+						if (transactionStatus === "TIMEOUT") {
+							vm.eventBus.emit("show_message", {
+								title: __("Transaction was not approved. Status: {0}. Please cancel transaction on the terminal.", [transactionStatus]), color: "error"
+							});
+						}else{
+							vm.eventBus.emit("show_message", {
+								title: __("Transaction was not approved. Status: {0}.", [transactionStatus]), color: "error"
+							});
+						}
+					if (payment_entry_name.message){
+						await frappe.call({
+						method: "frappe.client.cancel",
+						args: {
+							doctype: "Payment Entry",
+							name: payment_entry_name.message
+						}
+					});
+					console.log("Cancelled Payment Entry:", payment_entry_name);
+					}
+					return;
+				}
+
+				if (r.message) {
+					frappe.utils.play_sound("submit");
+					vm.clear_all(false);
+					vm.customer_name = customer;
+					vm.get_outstanding_invoices();
+					vm.get_unallocated_payments();
+					vm.set_mpesa_search_params();
+					vm.get_draft_mpesa_payments_register();
+				}
+			} catch (err) {
+				console.error(err);
+				frappe.msgprint(__("Error submitting payment"));
+			} finally{
+				vm.isSubmitting = false;
+			}
 		},
 		submit_and_print() {
 			if (this.isSubmitting) return;

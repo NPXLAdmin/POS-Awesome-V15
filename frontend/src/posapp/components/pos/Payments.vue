@@ -1030,7 +1030,7 @@ export default {
 					invoice: this.invoice_doc,
 					order: this.invoice_doc,
 				},
-				callback: function (r) {
+				callback: async function (r) {
 					if (r.exc) {
 						console.error("Error submitting invoice:", r.exc);
 						// Show detailed error message to help debugging
@@ -1073,31 +1073,54 @@ export default {
 					}
 					// loop 10 times to check for status
 					let transactionStatus = "PENDING";
-					for (let i = 0; i < 10; i++) {
+					for (let i = 0; i < 30; i++) {
 						try {
 							const status_res = await frappe.call({
 								method: 'helcim_payments.helcim_payments.doctype.smart_terminal.smart_terminal.check_transaction_status',
 								args: {
-									invoice_name: this.invoice_doc.name
+									invoice_name: vm.invoice_doc.name,
+									pe_name: null,
+									attempt: i + 1,
+									max_attempts: 30
 								}
-							})
-							transactionStatus = status_res.message
-							if (["APPROVED", "DECLINED", "ERROR"].includes(transactionStatus)) {
+							});
+							transactionStatus = status_res.message || "PENDING";
+							if (["APPROVED", "DECLINED", "TIMEOUT", "ERROR"].includes(transactionStatus)) {
 								break;
 							}
 						} catch (e) {
 							transactionStatus = "ERROR";
 						}
-						await new Promise((resolve) => setTimeout(resolve, 2000))
+						await new Promise((resolve) => setTimeout(resolve, 2000));
 					}
 					if (transactionStatus !== "APPROVED") {
-						vmeventBus.emit("show_message", {
-							title: __("Transaction was not approved. Status: {0}", [transactionStatus]), color: "error"
-						})
+						if (transactionStatus === "TIMEOUT") {
+							vm.eventBus.emit("show_message", {
+								title: __("Transaction was not approved. Status: {0}. Please cancel transaction on the terminal.", [transactionStatus]), color: "error"
+							});
+						}else{
+							vm.eventBus.emit("show_message", {
+								title: __("Transaction was not approved. Status: {0}.", [transactionStatus]), color: "error"
+							});
+						}
+						await frappe.call({
+							method: "frappe.client.cancel",
+							args: {
+								doctype: "Sales Invoice",
+								name: vm.invoice_doc.name
+							}
+						});
+						vm.customer_credit_dict = [];
+						vm.redeem_customer_credit = false;
+						vm.is_cashback = true;
+						vm.is_credit_return = false;
+						vm.sales_person = "";
+						vm.eventBus.emit("clear_invoice");
+						vm.eventBus.emit("reset_posting_date");
+						vm.back_to_invoice();
 						vm.loading = false;
-						return;
+						return; 
 					}
-
 					if (print) {
 						vm.load_print_page();
 					}
