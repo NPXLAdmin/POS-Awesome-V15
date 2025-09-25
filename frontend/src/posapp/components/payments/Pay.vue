@@ -934,49 +934,58 @@ export default {
 						invoice_name: vm.selected_invoices[0].voucher_no
 					}
 				});
-				let transactionStatus = "PENDING";
-				for (let i = 0; i < 30; i++) {
-					try {
-						const status_res = await frappe.call({
-							method: 'helcim_payments.helcim_payments.doctype.smart_terminal.smart_terminal.check_transaction_status',
+				let payment_entry_mop = await frappe.call({
+					method: "helcim_payments.api.get_mode_of_payment_for_payment_entry",
+					args: {
+						pe_name: payment_entry_name.message
+					}
+				});
+
+				if (payment_entry_mop.message === "Smart Terminal") {
+					let transactionStatus = "PENDING";
+					for (let i = 0; i < 30; i++) {
+						try {
+							const status_res = await frappe.call({
+								method: 'helcim_payments.helcim_payments.doctype.smart_terminal.smart_terminal.check_transaction_status',
+								args: {
+									invoice_name: vm.selected_invoices[0].voucher_no,
+									pe_name: payment_entry_name.message,
+									attempt: i + 1,
+									max_attempts: 30
+								}
+							});
+							transactionStatus = status_res.message || "PENDING";
+							if (["APPROVED", "DECLINED", "TIMEOUT", "ERROR"].includes(transactionStatus)) {
+								break;
+							}
+						} catch (e) {
+							transactionStatus = "ERROR";
+						}
+						await new Promise((resolve) => setTimeout(resolve, 2000));
+					}
+
+					if (transactionStatus !== "APPROVED") {
+							if (transactionStatus === "TIMEOUT") {
+								vm.eventBus.emit("show_message", {
+									title: __("Transaction was not approved. Status: {0}. Please cancel transaction on the terminal.", [transactionStatus]), color: "error"
+								});
+							}else{
+								vm.eventBus.emit("show_message", {
+									title: __("Transaction was not approved. Status: {0}.", [transactionStatus]), color: "error"
+								});
+							}
+						if (payment_entry_name.message){
+							await frappe.call({
+							method: "frappe.client.cancel",
 							args: {
-								invoice_name: vm.selected_invoices[0].voucher_no,
-								pe_name: payment_entry_name.message,
-								attempt: i + 1,
-								max_attempts: 30
+								doctype: "Payment Entry",
+								name: payment_entry_name.message
 							}
 						});
-						transactionStatus = status_res.message || "PENDING";
-						if (["APPROVED", "DECLINED", "TIMEOUT", "ERROR"].includes(transactionStatus)) {
-							break;
+						console.log("Cancelled Payment Entry:", payment_entry_name);
 						}
-					} catch (e) {
-						transactionStatus = "ERROR";
+						return;
 					}
-					await new Promise((resolve) => setTimeout(resolve, 2000));
-				}
-
-				if (transactionStatus !== "APPROVED") {
-						if (transactionStatus === "TIMEOUT") {
-							vm.eventBus.emit("show_message", {
-								title: __("Transaction was not approved. Status: {0}. Please cancel transaction on the terminal.", [transactionStatus]), color: "error"
-							});
-						}else{
-							vm.eventBus.emit("show_message", {
-								title: __("Transaction was not approved. Status: {0}.", [transactionStatus]), color: "error"
-							});
-						}
-					if (payment_entry_name.message){
-						await frappe.call({
-						method: "frappe.client.cancel",
-						args: {
-							doctype: "Payment Entry",
-							name: payment_entry_name.message
-						}
-					});
-					console.log("Cancelled Payment Entry:", payment_entry_name);
-					}
-					return;
 				}
 
 				if (r.message) {

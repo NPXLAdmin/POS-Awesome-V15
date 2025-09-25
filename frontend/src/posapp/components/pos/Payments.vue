@@ -1072,54 +1072,72 @@ export default {
 						return;
 					}
 					// loop 10 times to check for status
-					let transactionStatus = "PENDING";
-					for (let i = 0; i < 30; i++) {
-						try {
-							const status_res = await frappe.call({
-								method: 'helcim_payments.helcim_payments.doctype.smart_terminal.smart_terminal.check_transaction_status',
-								args: {
-									invoice_name: vm.invoice_doc.name,
-									pe_name: null,
-									attempt: i + 1,
-									max_attempts: 30
+					let mode_of_payment = "";
+					vm.invoice_doc.payments.forEach((payment) => {
+						if (payment.amount > 0){
+							mode_of_payment=payment.mode_of_payment;
+						}
+					});
+					if (mode_of_payment === "Smart Terminal") {
+						let transactionStatus = "PENDING";
+						for (let i = 0; i < 30; i++) {
+							try {
+								const status_res = await frappe.call({
+									method: 'helcim_payments.helcim_payments.doctype.smart_terminal.smart_terminal.check_transaction_status',
+									args: {
+										invoice_name: vm.invoice_doc.name,
+										pe_name: null,
+										attempt: i + 1,
+										max_attempts: 30
+									}
+								});
+								transactionStatus = status_res.message || "PENDING";
+								if (["APPROVED", "DECLINED", "TIMEOUT", "ERROR"].includes(transactionStatus)) {
+									break;
 								}
-							});
-							transactionStatus = status_res.message || "PENDING";
-							if (["APPROVED", "DECLINED", "TIMEOUT", "ERROR"].includes(transactionStatus)) {
-								break;
+							} catch (e) {
+								transactionStatus = "ERROR";
 							}
-						} catch (e) {
-							transactionStatus = "ERROR";
+							await new Promise((resolve) => setTimeout(resolve, 2000));
 						}
-						await new Promise((resolve) => setTimeout(resolve, 2000));
-					}
-					if (transactionStatus !== "APPROVED") {
-						if (transactionStatus === "TIMEOUT") {
-							vm.eventBus.emit("show_message", {
-								title: __("Transaction was not approved. Status: {0}. Please cancel transaction on the terminal.", [transactionStatus]), color: "error"
-							});
-						}else{
-							vm.eventBus.emit("show_message", {
-								title: __("Transaction was not approved. Status: {0}.", [transactionStatus]), color: "error"
-							});
-						}
-						await frappe.call({
-							method: "frappe.client.cancel",
-							args: {
-								doctype: "Sales Invoice",
-								name: vm.invoice_doc.name
+						if (transactionStatus !== "APPROVED") {
+							if (transactionStatus === "TIMEOUT") {
+								vm.eventBus.emit("show_message", {
+									title: __("Transaction was not approved. Status: {0}. Please cancel transaction on the terminal.", [transactionStatus]), color: "error"
+								});
+							}else{
+								vm.eventBus.emit("show_message", {
+									title: __("Transaction was not approved. Status: {0}.", [transactionStatus]), color: "error"
+								});
 							}
-						});
-						vm.customer_credit_dict = [];
-						vm.redeem_customer_credit = false;
-						vm.is_cashback = true;
-						vm.is_credit_return = false;
-						vm.sales_person = "";
-						vm.eventBus.emit("clear_invoice");
-						vm.eventBus.emit("reset_posting_date");
-						vm.back_to_invoice();
-						vm.loading = false;
-						return; 
+							if (vm.pos_profile.create_pos_invoice_instead_of_sales_invoice===1){
+								await frappe.call({
+									method: "frappe.client.cancel",
+									args: {
+										doctype: "POS Invoice",
+										name: vm.invoice_doc.name
+									}
+								});
+							}else{
+								await frappe.call({
+									method: "frappe.client.cancel",
+									args: {
+										doctype: "Sales Invoice",
+										name: vm.invoice_doc.name
+									}
+								});
+							}
+							vm.customer_credit_dict = [];
+							vm.redeem_customer_credit = false;
+							vm.is_cashback = true;
+							vm.is_credit_return = false;
+							vm.sales_person = "";
+							vm.eventBus.emit("clear_invoice");
+							vm.eventBus.emit("reset_posting_date");
+							vm.back_to_invoice();
+							vm.loading = false;
+							return; 
+						}
 					}
 					if (print) {
 						vm.load_print_page();
