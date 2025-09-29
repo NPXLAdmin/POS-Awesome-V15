@@ -62,7 +62,7 @@
 											this.invoice_doc.grand_total) ||
 										'Cash payment cannot be less than invoice total when credit sale is off',
 								]" :prefix="currencySymbol(invoice_doc.currency)" @focus="set_rest_amount(payment.idx)"
-								:readonly="invoice_doc.is_return"></v-text-field>
+								></v-text-field>
 						</v-col>
 						<v-col cols="6" v-if="!is_mpesa_c2b_payment(payment)">
 							<v-btn block color="primary" theme="dark" @click="set_full_amount(payment.idx)">
@@ -1071,14 +1071,67 @@ export default {
 						vm.loading = false;
 						return;
 					}
-					// loop 10 times to check for status
-					let mode_of_payment = "";
-					vm.invoice_doc.payments.forEach((payment) => {
-						if (payment.amount > 0){
-							mode_of_payment=payment.mode_of_payment;
+					let payment = vm.invoice_doc.payments.find(
+						(p) => p.mode_of_payment === "Smart Terminal",
+					);
+					let mode_of_payment = payment ? payment.mode_of_payment : null;
+					let amount = payment ? payment.amount : 0;
+
+					if (vm.invoice_doc.is_return){
+						let helcim_transaction_id = await frappe.call({
+							method: "helcim_payments.api.get_helcim_transaction_id",
+							args: {
+								invoice_name: vm.invoice_doc.return_against
+							}
+						});
+						
+						let return_amount = await frappe.call({
+							method: "helcim_payments.api.get_amount_for_helcim_refund",
+							args: {
+								invoice_name: vm.invoice_doc.return_against
+							}
+						});
+						if (Math.abs(amount)>Math.abs(return_amount.message) || !helcim_transaction_id.message){
+							if (Math.abs(amount)>Math.abs(return_amount.message)){
+								vm.eventBus.emit("show_message", {
+										title: __("Transaction Cancelled. Refund amount exceeds original transaction amount."), color: "error"
+									});
+							}else {
+								vm.eventBus.emit("show_message", {
+										title: __("Transaction Cancelled. Original transaction ID not found."), color: "error"
+									});
+							}
+							if (vm.pos_profile.create_pos_invoice_instead_of_sales_invoice===1){
+								await frappe.call({
+									method: "frappe.client.cancel",
+									args: {
+										doctype: "POS Invoice",
+										name: vm.invoice_doc.name
+									}
+								});
+							}else{
+								await frappe.call({
+									method: "frappe.client.cancel",
+									args: {
+										doctype: "Sales Invoice",
+										name: vm.invoice_doc.name
+									}
+								});
+							}
+							vm.customer_credit_dict = [];
+							vm.redeem_customer_credit = false;
+							vm.is_cashback = true;
+							vm.is_credit_return = false;
+							vm.sales_person = "";
+							vm.eventBus.emit("clear_invoice");
+							vm.eventBus.emit("reset_posting_date");
+							vm.back_to_invoice();
+							vm.loading = false;
+							return; 
 						}
-					});
-					if (mode_of_payment === "Smart Terminal") {
+					}
+					// loop 10 times to check for status
+					if (mode_of_payment === "Smart Terminal" && amount !== 0) {
 						let transactionStatus = "PENDING";
 						for (let i = 0; i < 30; i++) {
 							try {

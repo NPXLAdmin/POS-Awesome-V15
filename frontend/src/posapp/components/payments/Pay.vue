@@ -934,14 +934,12 @@ export default {
 						invoice_name: vm.selected_invoices[0].voucher_no
 					}
 				});
-				let payment_entry_mop = await frappe.call({
-					method: "helcim_payments.api.get_mode_of_payment_for_payment_entry",
-					args: {
-						pe_name: payment_entry_name.message
-					}
-				});
-
-				if (payment_entry_mop.message === "Smart Terminal") {
+				let payment = vm.payment_methods.find(
+					(p) => p.mode_of_payment === "Smart Terminal",
+				);
+				let mode_of_payment = payment ? payment.mode_of_payment : null;
+				let amount = payment ? payment.amount : 0;
+				if (mode_of_payment === "Smart Terminal" && amount !==0) {
 					let transactionStatus = "PENDING";
 					for (let i = 0; i < 30; i++) {
 						try {
